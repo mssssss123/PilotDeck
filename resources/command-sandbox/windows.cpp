@@ -142,7 +142,12 @@ static int run(int argc, wchar_t** argv) {
     Handle token;
     if (!OpenProcessToken(child.h, TOKEN_QUERY, &token.h)) fail("Inspect sandbox token");
     DWORD actual = 0, size = 0;
-    if (!GetTokenInformation(token.h, TokenIsLessPrivilegedAppContainer, &actual, sizeof(actual), &size) || !actual) fail("Verify LPAC token");
+    if (!GetTokenInformation(token.h, TokenIsAppContainer, &actual, sizeof(actual), &size) || !actual) fail("Verify AppContainer token");
+    GetTokenInformation(token.h, TokenAppContainerSid, nullptr, 0, &size);
+    std::vector<BYTE> package(size);
+    if (!GetTokenInformation(token.h, TokenAppContainerSid, package.data(), size, &size) ||
+        !EqualSid(reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(package.data())->TokenAppContainer, identity.sid))
+        fail("Verify task identity");
     if (ResumeThread(thread.h) == (DWORD)-1) fail("Resume isolated shell");
     HANDLE waits[] = {child.h, parent.h};
     DWORD waited = WaitForMultipleObjects(2, waits, FALSE, 300000);
