@@ -6,6 +6,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <cstdio>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -75,6 +76,24 @@ static void grantWorkspace(const std::wstring& path, PSID sid) {
 static void inherit(HANDLE src, Handle& out) {
     if (!DuplicateHandle(GetCurrentProcess(), src, GetCurrentProcess(), &out.h, 0, TRUE, DUPLICATE_SAME_ACCESS)) fail("Duplicate stdio");
 }
+// CreateProcess needs the broker's normal user environment while constructing a
+// lowbox token. Pass a separate, explicit environment block to the workload.
+static std::vector<wchar_t> environment(const std::wstring& dir, const std::wstring& shell) {
+    wchar_t windows[MAX_PATH];
+    if (!GetWindowsDirectoryW(windows, MAX_PATH)) fail("Get Windows directory");
+    const std::wstring system = std::wstring(windows) + L"\\System32";
+    const std::wstring temp = dir + L"\\.tmp";
+    std::wstring node = temp + L"\\node.exe";
+    std::replace(node.begin(), node.end(), L'\\', L'/');
+    const std::wstring paths = shell.substr(0, shell.find_last_of(L"\\/")) + L";" + temp + L";" + system;
+    std::vector<std::wstring> values = {L"APPDATA="+temp, L"ComSpec="+system+L"\\cmd.exe", L"HOME="+dir, L"LOCALAPPDATA="+temp,
+        L"NODE="+node, L"PATH="+paths, L"PATHEXT=.COM;.EXE;.BAT;.CMD", L"SystemRoot="+std::wstring(windows),
+        L"TEMP="+temp, L"TMP="+temp, L"USERPROFILE="+dir, L"WINDIR="+std::wstring(windows), L"WORKSPACE="+dir};
+    std::vector<wchar_t> block;
+    for (const auto& value : values) { block.insert(block.end(), value.begin(), value.end()); block.push_back(0); }
+    block.push_back(0);
+    return block;
+}
 static int run(int argc, wchar_t** argv) {
     // All parameters come from Gateway. The model command is inside the script.
     if (argc != 7) fail("Invalid sandbox arguments", ERROR_INVALID_PARAMETER);
@@ -114,9 +133,10 @@ static int run(int argc, wchar_t** argv) {
     start.lpAttributeList = attrs.list;
     const bool bash = wcscmp(argv[6], L"bash") == 0;
     std::wstring args = L"\"" + shell + (bash ? L"\" --noprofile --norc " : L"\" /d /q /c ") + script;
+    auto env = environment(dir, shell);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(shell.c_str(), &args[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                        nullptr, dir.c_str(), &start.StartupInfo, &pi)) fail("Launch isolated shell");
+    if (!CreateProcessW(shell.c_str(), &args[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                        env.data(), dir.c_str(), &start.StartupInfo, &pi)) fail("Launch isolated shell");
     child.h = pi.hProcess;
     thread.h = pi.hThread;
     Handle token;

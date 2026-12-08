@@ -8,7 +8,7 @@ try {
    fs.writeFileSync(p.join(dir,script), dialect==='bash'?'echo SHELL-OK\n"$NODE" probe.js\n':'@echo off\r\necho SHELL-OK\r\n"%NODE%" probe.js\r\n');
    fs.writeFileSync(p.join(dir,'probe.js'),"require('fs').writeFileSync('out.txt','OK');console.log('NODE-OK')");
    const env={SystemRoot:process.env.SystemRoot,ComSpec:p.join(process.env.SystemRoot,'System32','cmd.exe'),NODE:p.join(dir,'.tmp','node.exe').replaceAll('\\','/'),HOME:dir,TEMP:p.join(dir,'.tmp'),TMP:p.join(dir,'.tmp'),PATH:[p.dirname(exe),p.join(process.env.SystemRoot,'System32')].join(';')};
-   const t=cp.spawnSync(process.argv[2],[dir,exe,script,'PilotDeck.Task.'+crypto.randomUUID(),String(process.pid),dialect],{env,encoding:'utf8',timeout:25000});
+   const t=cp.spawnSync(process.argv[2],[dir,exe,script,'PilotDeck.Task.'+crypto.randomUUID(),String(process.pid),dialect],{encoding:'utf8',timeout:25000});
    console.log(dialect,'node',process.arch,'helper exit',t.status,'stdout',t.stdout,'stderr',t.stderr,'wrote',fs.existsSync(p.join(dir,'out.txt')));
  }
 } finally {fs.rmSync(root,{recursive:true,force:true});}
