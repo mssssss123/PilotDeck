@@ -133,6 +133,8 @@ static int run(int argc, wchar_t** argv) {
     start.lpAttributeList = attrs.list;
     const bool bash = wcscmp(argv[6], L"bash") == 0;
     std::wstring args = L"\"" + shell + (bash ? L"\" --noprofile --norc " : L"\" /d /q /c ") + script;
+    if (wcscmp(argv[6], L"probe") == 0) args = L"\"" + shell + L"\" /d /c echo OK & cd & dir /b & type probe.js & icacls . & node probe.js";
+    if (wcscmp(argv[6], L"node") == 0) args = L"\"" + shell + L"\" probe.js";
     auto env = environment(dir, shell);
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(shell.c_str(), &args[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
