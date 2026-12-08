@@ -116,7 +116,18 @@ static int run(int argc, wchar_t** argv) {
     inherit(GetStdHandle(STD_OUTPUT_HANDLE), out);
     inherit(GetStdHandle(STD_ERROR_HANDLE), err);
     HANDLE stdio[] = {in.h, out.h, err.h};
+    // Node initializes WinSock at startup. Its system configuration is readable
+    // by registryRead. Network client/server capabilities are never granted.
+    using Derive = BOOL (WINAPI *)(LPCWSTR, PSID**, DWORD*, PSID**, DWORD*);
+    auto derive = reinterpret_cast<Derive>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "DeriveCapabilitySidsFromName"));
+    PSID *groups = nullptr, *sids = nullptr;
+    DWORD groupCount = 0, sidCount = 0;
+    if (!derive || !derive(L"registryRead", &groups, &groupCount, &sids, &sidCount) || sidCount != 1)
+        fail("Derive restricted registry capability");
+    SID_AND_ATTRIBUTES registryRead{sids[0], SE_GROUP_ENABLED};
     SECURITY_CAPABILITIES caps{};
+    caps.Capabilities = &registryRead;
+    caps.CapabilityCount = 1;
     caps.AppContainerSid = identity.sid;
     DWORD lpac = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
     Attributes attrs(4);
