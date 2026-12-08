@@ -18,14 +18,10 @@ async function removeAndPrune(root: string, path: string) {
     target = dirname(target);
     try {
       await rmdir(target);
-    } catch (error) {
-      if (
-        ["ENOTEMPTY", "EEXIST", "ENOENT"].includes(
-          (error as NodeJS.ErrnoException).code ?? "",
-        )
-      )
-        break;
-      throw error;
+    } catch {
+      // Empty directories are optional. A later write still has to verify its
+      // actual destination; an unremovable or nonempty directory stays intact.
+      break;
     }
   }
 }
@@ -130,8 +126,14 @@ export async function applyCommandChanges(
     }
     for (const name of erased) await putFile(job.root, name, before.get(name)!);
     if (saving) {
-      try { await checkpoint(); }
-      catch (recoveryError) { throw new AggregateError([error, recoveryError], "Could not restore the previous command checkpoint."); }
+      try {
+        await checkpoint();
+      } catch (recoveryError) {
+        throw new AggregateError(
+          [error, recoveryError],
+          "Could not restore the previous command checkpoint.",
+        );
+      }
     }
     throw error;
   }

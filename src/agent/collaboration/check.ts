@@ -18,10 +18,12 @@ export const commandDialect = windows
   ? "Use Windows cmd.exe syntax and node for scripts."
   : "Use /bin/sh syntax and node for scripts.";
 
-export const unavailableCommandMessage = process.platform === "linux"
-  ? "Isolated commands are unavailable. The Linux host must allow bubblewrap to create private namespaces."
-  : windows ? "Isolated commands are unavailable. The packaged Windows sandbox and its startup check must succeed."
-  : "Isolated commands are unavailable. The system sandbox must pass its startup check.";
+export const unavailableCommandMessage =
+  process.platform === "linux"
+    ? "Isolated commands are unavailable. The Linux host must allow bubblewrap to create private namespaces."
+    : windows
+      ? "Isolated commands are unavailable. The packaged Windows sandbox and its startup check must succeed."
+      : "Isolated commands are unavailable. The system sandbox must pass its startup check.";
 
 let probe: Promise<boolean> | undefined;
 let retryAfter = 0;
@@ -48,7 +50,12 @@ export function isolatedCommandsAvailable(): Promise<boolean> {
       );
       return result.passed && /(?:^|\n)42\r?(?:\n|$)/.test(result.log);
     } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 50 });
+      await rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 12,
+        retryDelay: 50,
+      });
     }
   })()
     .catch(() => false)
@@ -123,6 +130,11 @@ export async function runIsolatedCommand(
     }
     return { ...result, outputs, removed };
   } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 50 });
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 12,
+      retryDelay: 50,
+    });
   }
 }

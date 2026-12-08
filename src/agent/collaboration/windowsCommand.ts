@@ -10,7 +10,8 @@ export function windowsHelper() {
   // Resolve against the installed application, never the user project or PATH.
   const here = dirname(fileURLToPath(import.meta.url));
   const moduleRoot = resolve(here, "../../..");
-  const root = basename(moduleRoot) === "dist" ? dirname(moduleRoot) : moduleRoot;
+  const root =
+    basename(moduleRoot) === "dist" ? dirname(moduleRoot) : moduleRoot;
   const helper = join(root, "resources", "command-sandbox", helperName);
   return existsSync(helper) ? helper : "";
 }
@@ -44,13 +45,7 @@ export async function runWindowsCommand(
       (resolveResult, reject) => {
         const child = spawn(
           helper,
-          [
-            dir,
-            script,
-            "PilotDeck.Task." + id,
-            String(process.pid),
-            receipt,
-          ],
+          [dir, script, "PilotDeck.Task." + id, String(process.pid), receipt],
           {
             // libuv kills non-detached child processes when its Windows Job closes.
             // The broker watches our process handle and must survive long enough to drain its own Job.

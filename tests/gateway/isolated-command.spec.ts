@@ -146,8 +146,15 @@ test(
   },
 );
 
-test("the POSIX command shell can redirect stderr to the null device", {skip:skip || process.platform === "win32"}, async () => {
-  const result = await runIsolatedCommand(new Map([["input.txt",Buffer.from("approved")]]), "cat input.txt 2>/dev/null");
-  assert.ok(result.passed, result.log);
-  assert.match(result.log, /approved/);
-});
+test(
+  "the POSIX command shell can redirect stderr to the null device",
+  { skip: skip || process.platform === "win32" },
+  async () => {
+    const result = await runIsolatedCommand(
+      new Map([["input.txt", Buffer.from("approved")]]),
+      "cat input.txt 2>/dev/null",
+    );
+    assert.ok(result.passed, result.log);
+    assert.match(result.log, /approved/);
+  },
+);
