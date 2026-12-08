@@ -201,8 +201,10 @@ static int run(int argc, wchar_t **argv) {
     fail("Invalid sandbox arguments", ERROR_INVALID_PARAMETER);
   wchar_t system[MAX_PATH];
   const UINT length = GetSystemDirectoryW(system, MAX_PATH);
-  if (!length || length >= MAX_PATH) fail("Find system shell");
-  const std::wstring dir = argv[1], shell = std::wstring(system) + L"\\cmd.exe", script = argv[2];
+  if (!length || length >= MAX_PATH)
+    fail("Find system shell");
+  const std::wstring dir = argv[1], shell = std::wstring(system) + L"\\cmd.exe",
+                     script = argv[2];
   Identity identity(argv[3]);
   grantWorkspace(dir, identity.sid);
   Handle parent, job, child, thread, in, out, err;
@@ -222,7 +224,12 @@ static int run(int argc, wchar_t **argv) {
                                &limits, sizeof(limits)))
     fail("Restrict task job");
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-  in.h = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+  const bool multiline = script == L".tmp\\command.cmd";
+  if (!multiline && script != L".tmp\\command.utf16")
+    fail("Invalid command input", ERROR_INVALID_PARAMETER);
+  const std::wstring input = multiline ? dir + L"\\" + script : L"NUL";
+  in.h = CreateFileW(input.c_str(), GENERIC_READ,
+                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                      &sa, OPEN_EXISTING, 0, nullptr);
   if (in.h == INVALID_HANDLE_VALUE)
     fail("Open sandbox stdin");
@@ -259,9 +266,10 @@ static int run(int argc, wchar_t **argv) {
   start.StartupInfo.hStdOutput = out.h;
   start.StartupInfo.hStdError = err.h;
   start.lpAttributeList = attrs.list;
-  std::wstring args =
-      L"\"" + shell + L"\" /d /q /s /c \"\"" + dir + L"\\" + script + L"\"\"";
-  if (script == L".tmp\\command.utf16") {
+  // Noninteractive input avoids cmd's host-dependent batch-file policy on
+  // Windows 11 ARM. The child reads command text from an inherited file handle.
+  std::wstring args = L"\"" + shell + L"\" /d /q /k prompt $S";
+  if (!multiline) {
     Handle source;
     source.h = CreateFileW((dir + L"\\" + script).c_str(), GENERIC_READ,
                            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -342,7 +350,12 @@ static int run(int argc, wchar_t **argv) {
     FILE_DISPOSITION_INFO dispose{TRUE};
     SetFileInformationByHandle(receipt.h, FileDispositionInfo, &dispose,
                                sizeof(dispose));
-    removeTree(dir);
+    for (unsigned i = 0; i != 12; ++i) {
+      removeTree(dir);
+      if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES)
+        break;
+      Sleep(50 * (i + 1));
+    }
     fail("Gateway exited", ERROR_CANCELLED);
   }
   if (waited != WAIT_OBJECT_0) {

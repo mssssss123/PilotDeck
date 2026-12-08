@@ -43,7 +43,7 @@ export function isolatedCommandsAvailable(): Promise<boolean> {
       );
       return result.passed && /(?:^|\n)42\r?(?:\n|$)/.test(result.log);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 50 });
     }
   })()
     .catch(() => false)
@@ -118,6 +118,6 @@ export async function runIsolatedCommand(
     }
     return { ...result, outputs, removed };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 50 });
   }
 }

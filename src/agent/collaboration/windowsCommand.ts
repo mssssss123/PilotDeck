@@ -31,7 +31,7 @@ export async function runWindowsCommand(
   const multiline = /[\r\n]/.test(command.trim());
   const script = multiline ? ".tmp\\command.cmd" : ".tmp\\command.utf16";
   const body = multiline
-    ? "@echo off\r\n" + command.replace(/\r?\n/g, "\r\n") + "\r\n"
+    ? command.replace(/\r?\n/g, "\r\n") + "\r\nexit %errorlevel%\r\n"
     : command.trim();
   await writeFile(join(dir, script), body, {
     flag: "wx",
@@ -52,6 +52,7 @@ export async function runWindowsCommand(
             receipt,
           ],
           {
+            cwd: dirname(helper),
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
           },

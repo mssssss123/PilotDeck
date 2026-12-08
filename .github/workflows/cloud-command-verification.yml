@@ -28,4 +28,4 @@ jobs:
             sudo apt-get install -y apparmor-profiles
             sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           fi
-      - run: npx --yes tsx@4.21.0 --test tests/gateway/isolated-command.spec.ts
+      - run: npx --yes tsx@4.21.0 --test tests/gateway/isolated-command.spec.ts tests/gateway/command-changes.spec.ts tests/gateway/command-lifetime.spec.ts

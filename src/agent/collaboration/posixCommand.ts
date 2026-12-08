@@ -111,7 +111,7 @@ export async function runPosixCommand(
         "/bin/sh",
         [
           "-c",
-          'if ! IFS= read -r completed; then kill -s KILL "-$1" 2>/dev/null; /bin/rm -rf "$2"; fi',
+          'if ! IFS= read -r completed; then /bin/kill -KILL -- "-$1" 2>/dev/null; /bin/rm -rf "$2"; fi',
           "worker-supervisor",
           String(child.pid),
           dir,
