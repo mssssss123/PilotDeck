@@ -92,6 +92,7 @@ export async function applyCommandChanges(
     removed: job.removed,
     baseline: job.baseline,
   };
+  let saving = false;
   const written: string[] = [],
     erased: string[] = [];
   try {
@@ -118,6 +119,7 @@ export async function applyCommandChanges(
     }
     job.controller.signal.throwIfAborted();
     Object.assign(job, { generated, removed: [...removed], baseline });
+    saving = true;
     await checkpoint();
   } catch (error) {
     Object.assign(job, oldState);
@@ -127,6 +129,10 @@ export async function applyCommandChanges(
       else await removeAndPrune(job.root, name);
     }
     for (const name of erased) await putFile(job.root, name, before.get(name)!);
+    if (saving) {
+      try { await checkpoint(); }
+      catch (recoveryError) { throw new AggregateError([error, recoveryError], "Could not restore the previous command checkpoint."); }
+    }
     throw error;
   }
 }

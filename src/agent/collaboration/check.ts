@@ -18,6 +18,11 @@ export const commandDialect = windows
   ? "Use Windows cmd.exe syntax and node for scripts."
   : "Use /bin/sh syntax and node for scripts.";
 
+export const unavailableCommandMessage = process.platform === "linux"
+  ? "Isolated commands are unavailable. The Linux host must allow bubblewrap to create private namespaces."
+  : windows ? "Isolated commands are unavailable. The packaged Windows sandbox and its startup check must succeed."
+  : "Isolated commands are unavailable. The system sandbox must pass its startup check.";
+
 let probe: Promise<boolean> | undefined;
 let retryAfter = 0;
 export function isolatedCommandsAvailable(): Promise<boolean> {
@@ -70,7 +75,7 @@ export async function runIsolatedCommand(
   removed: string[];
 }> {
   if (!(await isolatedCommandsAvailable()))
-    throw new Error("An isolated command runner is unavailable.");
+    throw new Error(unavailableCommandMessage);
   signal?.throwIfAborted();
   const dir = await realpath(
     await mkdtemp(join(tempParent, "pilotdeck-check-")),

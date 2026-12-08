@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -22,7 +22,7 @@ test("an unexpected Gateway exit stops a running command and cleans its disposab
   const backend = new URL("../../src/agent/collaboration/"+target+".js", import.meta.url);
   if (!existsSync(backend)) backend.pathname = backend.pathname.replace(/\.js$/, ".ts");
   const broker = spawn(process.execPath, [...process.execArgv.filter(a => a !== "--test"), "--input-type=module", "-e",
-    `const backend=await import(${JSON.stringify(backend.href)});await (backend.runWindowsCommand||backend.runPosixCommand)(process.argv[1],"node task.cjs")`, dir], {stdio:["ignore","ignore","pipe"]});
+    `const backend=await import(${JSON.stringify(backend.href)});const r=await (backend.runWindowsCommand||backend.runPosixCommand)(process.argv[1],"node task.cjs"); if(!r.passed) throw Error(r.log);`, dir], {stdio:["ignore","ignore","pipe"]});
   let error = "";
   broker.stderr.on("data", b => {error += b;});
   t.after(() => { if (broker.exitCode===null && !broker.killed) broker.kill("SIGKILL"); });
@@ -35,7 +35,7 @@ test("an unexpected Gateway exit stops a running command and cleans its disposab
   broker.kill("SIGKILL");
   await exited;
   for (let i=0; i<100 && existsSync(dir); i++) await sleep(50);
-  assert.equal(existsSync(dir),false,"orphaned workspace");
+  assert.equal(existsSync(dir),false,"orphaned workspace entries: "+JSON.stringify(await readdir(dir).catch(()=>[])));
   // Linux PIDs inside bubblewrap are private to the task namespace.
   if (process.platform !== "linux") {
     for (let i=0; i<80; i++) {

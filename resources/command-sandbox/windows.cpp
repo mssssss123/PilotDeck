@@ -346,7 +346,8 @@ static int run(int argc, wchar_t **argv) {
     if (usage.ActiveProcesses)
       Sleep(10);
   } while (usage.ActiveProcesses);
-  if (WaitForSingleObject(parent.h, 0) == WAIT_OBJECT_0) {
+  if (waited != WAIT_OBJECT_0 ||
+      WaitForSingleObject(parent.h, 0) == WAIT_OBJECT_0) {
     FILE_DISPOSITION_INFO dispose{TRUE};
     SetFileInformationByHandle(receipt.h, FileDispositionInfo, &dispose,
                                sizeof(dispose));
@@ -356,11 +357,7 @@ static int run(int argc, wchar_t **argv) {
         break;
       Sleep(50 * (i + 1));
     }
-    fail("Gateway exited", ERROR_CANCELLED);
-  }
-  if (waited != WAIT_OBJECT_0) {
-    removeTree(dir);
-    fail("Sandbox cancelled or timed out", WAIT_TIMEOUT);
+    fail("Gateway exited, command cancelled or timed out", ERROR_CANCELLED);
   }
   try {
     size_t entries = 0;

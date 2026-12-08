@@ -52,6 +52,9 @@ export async function runWindowsCommand(
             receipt,
           ],
           {
+            // libuv kills non-detached child processes when its Windows Job closes.
+            // The broker watches our process handle and must survive long enough to drain its own Job.
+            detached: true,
             cwd: dirname(helper),
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
