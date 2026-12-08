@@ -87,7 +87,7 @@ static std::vector<wchar_t> environment(const std::wstring& dir, const std::wstr
     std::replace(node.begin(), node.end(), L'\\', L'/');
     const std::wstring paths = shell.substr(0, shell.find_last_of(L"\\/")) + L";" + temp + L";" + system;
     std::vector<std::wstring> values = {L"APPDATA="+temp, L"ComSpec="+system+L"\\cmd.exe", L"HOME="+dir, L"LOCALAPPDATA="+temp,
-        L"NODE="+node, L"PATH="+paths, L"PATHEXT=.COM;.EXE;.BAT;.CMD", L"SystemRoot="+std::wstring(windows),
+        L"NODE="+node, L"NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main", L"PATH="+paths, L"PATHEXT=.COM;.EXE;.BAT;.CMD", L"SystemRoot="+std::wstring(windows),
         L"TEMP="+temp, L"TMP="+temp, L"USERPROFILE="+dir, L"WINDIR="+std::wstring(windows), L"WORKSPACE="+dir};
     std::vector<wchar_t> block;
     for (const auto& value : values) { block.insert(block.end(), value.begin(), value.end()); block.push_back(0); }
@@ -144,6 +144,7 @@ static int run(int argc, wchar_t** argv) {
     start.lpAttributeList = attrs.list;
     const bool bash = wcscmp(argv[6], L"bash") == 0;
     std::wstring args = L"\"" + shell + (bash ? L"\" --noprofile --norc " : L"\" /d /q /c ") + script;
+    if (!bash) args = L"\"" + shell + L"\" /d /q /s /c \"\"" + dir + L"\\" + script + L"\"\"";
     if (wcscmp(argv[6], L"probe") == 0) args = L"\"" + shell + L"\" /d /c echo OK & cd & dir /b & type probe.js & icacls . & node probe.js";
     if (wcscmp(argv[6], L"node") == 0) args = L"\"" + shell + L"\" probe.js";
     auto env = environment(dir, shell);
