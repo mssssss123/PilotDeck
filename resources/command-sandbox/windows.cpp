@@ -38,11 +38,12 @@ struct Attributes {
 };
 struct Identity {
     PSID sid = nullptr;
-    explicit Identity(const wchar_t* name) {
-        HRESULT hr = DeriveAppContainerSidFromAppContainerName(name, &sid);
-        if (FAILED(hr)) fail("Derive task identity", hr);
+    std::wstring name;
+    explicit Identity(const wchar_t* id) : name(id) {
+        HRESULT hr = CreateAppContainerProfile(id, id, L"PilotDeck command", nullptr, 0, &sid);
+        if (FAILED(hr)) fail("Create task identity", hr);
     }
-    ~Identity() { FreeSid(sid); }
+    ~Identity() { DeleteAppContainerProfile(name.c_str()); FreeSid(sid); }
 };
 // This is called only on fresh, Gateway-owned paths before the child starts.
 static void grantWorkspace(const std::wstring& path, PSID sid) {
