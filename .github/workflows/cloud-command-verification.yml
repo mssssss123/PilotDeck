@@ -1,0 +1,21 @@
+name: Cloud command verification
+on: [push]
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, arch: x64}
+          - {os: windows-11-arm, arch: ARM64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: cmake -S resources/command-sandbox -B native -A ${{ matrix.arch }}
+      - run: cmake --build native --config Release
+      - run: node sandbox-probe.cjs native/Release/pilotdeck-command-sandbox.exe

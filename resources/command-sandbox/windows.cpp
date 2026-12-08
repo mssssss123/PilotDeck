@@ -1,0 +1,142 @@
+// Trusted launcher for one disposable workspace. Compiled by the Windows desktop build.
+#define _WIN32_WINNT 0x0a00
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <userenv.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "userenv.lib")
+
+static void fail(const char* op, DWORD error = GetLastError()) {
+    throw std::runtime_error(std::string(op) + " (Windows error " + std::to_string(error) + ")");
+}
+struct Handle {
+    HANDLE h = nullptr;
+    ~Handle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+    Handle() = default;
+    Handle(const Handle&) = delete;
+};
+struct Attributes {
+    std::vector<BYTE> bytes;
+    LPPROC_THREAD_ATTRIBUTE_LIST list;
+    explicit Attributes(DWORD count) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, count, 0, &size);
+        bytes.resize(size);
+        list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(bytes.data());
+        if (!InitializeProcThreadAttributeList(list, count, 0, &size)) fail("Initialize attributes");
+    }
+    void add(DWORD_PTR key, void* value, SIZE_T size) {
+        if (!UpdateProcThreadAttribute(list, 0, key, value, size, nullptr, nullptr)) fail("Set launch attribute");
+    }
+    ~Attributes() { DeleteProcThreadAttributeList(list); }
+};
+struct Identity {
+    PSID sid = nullptr;
+    explicit Identity(const wchar_t* name) {
+        HRESULT hr = DeriveAppContainerSidFromAppContainerName(name, &sid);
+        if (FAILED(hr)) fail("Derive task identity", hr);
+    }
+    ~Identity() { FreeSid(sid); }
+};
+// This is called only on fresh, Gateway-owned paths before the child starts.
+static void grantWorkspace(const std::wstring& path, PSID sid) {
+    PACL oldAcl = nullptr, acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    DWORD err = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                       nullptr, nullptr, &oldAcl, nullptr, &descriptor);
+    if (err) fail("Read workspace permissions", err);
+    EXPLICIT_ACCESSW access{};
+    access.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE | FILE_DELETE_CHILD;
+    access.grfAccessMode = GRANT_ACCESS;
+    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    BuildTrusteeWithSidW(&access.Trustee, sid);
+    err = SetEntriesInAclW(1, &access, oldAcl, &acl);
+    if (!err) err = SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT,
+                                           DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+    LocalFree(descriptor);
+    if (acl) LocalFree(acl);
+    if (err) fail("Grant task workspace", err);
+    PSECURITY_DESCRIPTOR low = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;OICI;NW;;;LW)", SDDL_REVISION_1, &low, nullptr)) fail("Create integrity label");
+    BOOL present, defaulted;
+    PACL label = nullptr;
+    if (!GetSecurityDescriptorSacl(low, &present, &label, &defaulted)) fail("Read integrity label");
+    err = SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, label);
+    LocalFree(low);
+    if (err) fail("Set workspace integrity", err);
+}
+static void inherit(HANDLE src, Handle& out) {
+    if (!DuplicateHandle(GetCurrentProcess(), src, GetCurrentProcess(), &out.h, 0, TRUE, DUPLICATE_SAME_ACCESS)) fail("Duplicate stdio");
+}
+static int run(int argc, wchar_t** argv) {
+    // All parameters come from Gateway. The model command is inside the script.
+    if (argc != 7) fail("Invalid sandbox arguments", ERROR_INVALID_PARAMETER);
+    const std::wstring dir = argv[1], shell = argv[2], script = argv[3];
+    Identity identity(argv[4]);
+    grantWorkspace(dir, identity.sid);
+    Handle parent, job, child, thread, in, out, err;
+    parent.h = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(argv[5], nullptr, 10));
+    if (!parent.h) fail("Open Gateway lifetime handle");
+    job.h = CreateJobObjectW(nullptr, nullptr);
+    if (!job.h) fail("Create task job");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_JOB_MEMORY;
+    limits.BasicLimitInformation.ActiveProcessLimit = 64;
+    limits.JobMemoryLimit = static_cast<SIZE_T>(768) * 1024 * 1024;
+    if (!SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) fail("Restrict task job");
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    in.h = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    if (in.h == INVALID_HANDLE_VALUE) fail("Open sandbox stdin");
+    inherit(GetStdHandle(STD_OUTPUT_HANDLE), out);
+    inherit(GetStdHandle(STD_ERROR_HANDLE), err);
+    HANDLE stdio[] = {in.h, out.h, err.h};
+    SECURITY_CAPABILITIES caps{};
+    caps.AppContainerSid = identity.sid;
+    DWORD lpac = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+    Attributes attrs(4);
+    attrs.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps));
+    attrs.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lpac, sizeof(lpac));
+    attrs.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job.h, sizeof(job.h));
+    attrs.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, stdio, sizeof(stdio));
+    STARTUPINFOEXW start{};
+    start.StartupInfo.cb = sizeof(start);
+    start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    start.StartupInfo.hStdInput = in.h;
+    start.StartupInfo.hStdOutput = out.h;
+    start.StartupInfo.hStdError = err.h;
+    start.lpAttributeList = attrs.list;
+    const bool bash = wcscmp(argv[6], L"bash") == 0;
+    std::wstring args = L"\"" + shell + (bash ? L"\" --noprofile --norc " : L"\" /d /q /c ") + script;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(shell.c_str(), &args[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
+                        nullptr, dir.c_str(), &start.StartupInfo, &pi)) fail("Launch isolated shell");
+    child.h = pi.hProcess;
+    thread.h = pi.hThread;
+    Handle token;
+    if (!OpenProcessToken(child.h, TOKEN_QUERY, &token.h)) fail("Inspect sandbox token");
+    DWORD actual = 0, size = 0;
+    if (!GetTokenInformation(token.h, TokenIsLessPrivilegedAppContainer, &actual, sizeof(actual), &size) || !actual) fail("Verify LPAC token");
+    if (ResumeThread(thread.h) == (DWORD)-1) fail("Resume isolated shell");
+    HANDLE waits[] = {child.h, parent.h};
+    DWORD waited = WaitForMultipleObjects(2, waits, FALSE, 300000);
+    DWORD code = 1;
+    if (waited == WAIT_OBJECT_0 && !GetExitCodeProcess(child.h, &code)) fail("Read sandbox exit status");
+    if (!TerminateJobObject(job.h, 1)) fail("Stop task processes");
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION usage{};
+    do {
+        if (!QueryInformationJobObject(job.h, JobObjectBasicAccountingInformation, &usage, sizeof(usage), nullptr)) fail("Drain task job");
+        if (usage.ActiveProcesses) Sleep(10);
+    } while (usage.ActiveProcesses);
+    if (waited != WAIT_OBJECT_0) fail("Sandbox cancelled or timed out", WAIT_TIMEOUT);
+    return static_cast<int>(code);
+}
+int wmain(int argc, wchar_t** argv) {
+    try { return run(argc, argv); }
+    catch (const std::exception& error) { fprintf(stderr, "PilotDeck sandbox: %s\n", error.what()); return 125; }
+}
