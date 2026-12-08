@@ -166,6 +166,17 @@ static int run(int argc, wchar_t** argv) {
     start.StartupInfo.hStdError = err.h;
     start.lpAttributeList = attrs.list;
     std::wstring args = L"\"" + shell + L"\" /d /q /s /c \"\"" + dir + L"\\" + script + L"\"\"";
+    if (script == L".tmp\\command.utf16") {
+        Handle source;
+        source.h = CreateFileW((dir + L"\\" + script).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (source.h == INVALID_HANDLE_VALUE) fail("Open command");
+        DWORD bytes = GetFileSize(source.h, nullptr);
+        if (bytes > 16000 || bytes % sizeof(wchar_t)) fail("Windows command line too long", ERROR_INVALID_DATA);
+        std::wstring body(bytes / sizeof(wchar_t), L'\0');
+        DWORD read = 0;
+        if (!ReadFile(source.h, body.data(), bytes, &read, nullptr) || read != bytes) fail("Read command");
+        args = L"\"" + shell + L"\" /d /q /s /c \"" + body + L"\"";
+    }
     // Receipt is outside the grant, held without sharing until the broker exits.
     Handle receipt;
     receipt.h = CreateFileW(argv[6], GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);

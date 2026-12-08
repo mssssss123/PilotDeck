@@ -20,8 +20,13 @@ export async function runWindowsCommand(dir: string, command: string, signal?: A
   signal?.throwIfAborted();
   const privateDir = join(dir, ".tmp");
   await copyFile(process.execPath, join(privateDir, "node.exe"));
-  const script = ".tmp\\command.cmd";
-  await writeFile(join(dir, script), "@echo off\r\n" + command.replace(/\r?\n/g, "\r\n") + "\r\n", { flag: "wx" });
+  if (command.includes("\0")) throw new Error("Invalid Windows command.");
+  // Keep model input out of the broker's own argument parser. CreateProcessW
+  // receives a Unicode command line for single commands, including quoted paths.
+  const multiline = /[\r\n]/.test(command.trim());
+  const script = multiline ? ".tmp\\command.cmd" : ".tmp\\command.utf16";
+  const body = multiline ? "@echo off\r\n" + command.replace(/\r?\n/g, "\r\n") + "\r\n" : command.trim();
+  await writeFile(join(dir, script), body, { flag: "wx", encoding: multiline ? "utf8" : "utf16le" });
   const id = randomUUID();
   const receipt = dir + "." + id + ".done";
   try {
