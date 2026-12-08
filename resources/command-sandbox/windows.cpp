@@ -94,6 +94,29 @@ static std::vector<wchar_t> environment(const std::wstring& dir, const std::wstr
     block.push_back(0);
     return block;
 }
+// A cloud process has stopped before this walk. Do not hand any reparse
+// points (including Windows-only tags) back to Node's filesystem importer.
+static void inspectTree(const std::wstring& path, unsigned depth, size_t& entries) {
+    if (depth > 100 || ++entries > 4096) fail("Workspace exceeds entry limit", ERROR_BUFFER_OVERFLOW);
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        fail("Unsafe workspace entry", ERROR_INVALID_DATA);
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return;
+    WIN32_FIND_DATAW file{};
+    HANDLE find = FindFirstFileW((path + L"\\*").c_str(), &file);
+    if (find == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) return;
+        fail("Inspect workspace directory");
+    }
+    try {
+        do {
+            if (wcscmp(file.cFileName, L".") && wcscmp(file.cFileName, L".."))
+                inspectTree(path + L"\\" + file.cFileName, depth + 1, entries);
+        } while (FindNextFileW(find, &file));
+        if (GetLastError() != ERROR_NO_MORE_FILES) fail("Enumerate workspace");
+    } catch (...) { FindClose(find); throw; }
+    FindClose(find);
+}
 static int run(int argc, wchar_t** argv) {
     // All parameters come from Gateway. The model command is inside the script.
     if (argc != 7) fail("Invalid sandbox arguments", ERROR_INVALID_PARAMETER);
@@ -142,11 +165,11 @@ static int run(int argc, wchar_t** argv) {
     start.StartupInfo.hStdOutput = out.h;
     start.StartupInfo.hStdError = err.h;
     start.lpAttributeList = attrs.list;
-    const bool bash = wcscmp(argv[6], L"bash") == 0;
-    std::wstring args = L"\"" + shell + (bash ? L"\" --noprofile --norc " : L"\" /d /q /c ") + script;
-    if (!bash) args = L"\"" + shell + L"\" /d /q /s /c \"\"" + dir + L"\\" + script + L"\"\"";
-    if (wcscmp(argv[6], L"probe") == 0) args = L"\"" + shell + L"\" /d /c echo OK & cd & dir /b & type probe.js & icacls . & node probe.js";
-    if (wcscmp(argv[6], L"node") == 0) args = L"\"" + shell + L"\" probe.js";
+    std::wstring args = L"\"" + shell + L"\" /d /q /s /c \"\"" + dir + L"\\" + script + L"\"\"";
+    // Receipt is outside the grant, held without sharing until the broker exits.
+    Handle receipt;
+    receipt.h = CreateFileW(argv[6], GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (receipt.h == INVALID_HANDLE_VALUE) fail("Open completion receipt");
     auto env = environment(dir, shell);
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(shell.c_str(), &args[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
@@ -164,7 +187,14 @@ static int run(int argc, wchar_t** argv) {
         fail("Verify task identity");
     if (ResumeThread(thread.h) == (DWORD)-1) fail("Resume isolated shell");
     HANDLE waits[] = {child.h, parent.h};
-    DWORD waited = WaitForMultipleObjects(2, waits, FALSE, 300000);
+    const ULONGLONG deadline = GetTickCount64() + 300000;
+    DWORD waited = WAIT_TIMEOUT;
+    while (GetTickCount64() < deadline) {
+        waited = WaitForMultipleObjects(2, waits, FALSE, 100);
+        if (waited != WAIT_TIMEOUT) break;
+        DWORD count = 0;
+        if (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), nullptr, 0, nullptr, &count, nullptr) || count > 0) break;
+    }
     DWORD code = 1;
     if (waited == WAIT_OBJECT_0 && !GetExitCodeProcess(child.h, &code)) fail("Read sandbox exit status");
     if (!TerminateJobObject(job.h, 1)) fail("Stop task processes");
@@ -174,6 +204,10 @@ static int run(int argc, wchar_t** argv) {
         if (usage.ActiveProcesses) Sleep(10);
     } while (usage.ActiveProcesses);
     if (waited != WAIT_OBJECT_0) fail("Sandbox cancelled or timed out", WAIT_TIMEOUT);
+    size_t entries = 0;
+    inspectTree(dir, 0, entries);
+    DWORD written = 0;
+    if (!WriteFile(receipt.h, "done", 4, &written, nullptr) || written != 4) fail("Record completion");
     return static_cast<int>(code);
 }
 int wmain(int argc, wchar_t** argv) {
