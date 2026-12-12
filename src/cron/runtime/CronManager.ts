@@ -27,6 +27,7 @@ import type {
   CronUpdateResult,
 } from "../protocol/types.js";
 import { resolveCronPaths } from "../storage/CronPaths.js";
+import { CronTaskStore } from "../storage/CronTaskStore.js";
 import { createCronTools } from "../tool/createCronTools.js";
 import { migrateCronStores } from "../storage/CronStoreMigration.js";
 import { CronRuntime, type CronRuntimeLogger, type CreateCronRuntimeOptions } from "./CronRuntime.js";
@@ -185,7 +186,21 @@ export class CronManager {
 
   async listReminders(input: CronReminderListInput): Promise<{ reminders: CronReminder[] }> {
     validateReminderScope(input.scope);
-    return { reminders: await this.reminders.list(input.scope) };
+    const pending = await this.reminders.list(input.scope);
+    // Old stores can contain results for deleted tasks. Check ownership once per
+    // project without starting runtimes, pruning history or filtering terminal tasks.
+    const owners = new Map<string, Set<string>>();
+    for (const projectKey of new Set(pending.map(item => item.projectKey))) {
+      const identity = resolveProjectIdentityPath(projectKey);
+      const runtime = this.loadedRuntime(identity);
+      const tasks = runtime
+        ? (await runtime.listTasks()).tasks
+        : await new CronTaskStore(resolveCronPaths({ pilotHome: this.pilotHome, projectKey })).listTasks();
+      owners.set(projectKey, new Set(tasks
+        .filter(task => !task.projectKey || task.projectKey === projectKey || resolveProjectIdentityPath(task.projectKey) === identity)
+        .map(task => task.taskId)));
+    }
+    return { reminders: pending.filter(item => owners.get(item.projectKey)?.has(item.taskId)) };
   }
 
   async dismissReminder(input: CronReminderDismissInput): Promise<{ dismissed: boolean }> {
@@ -196,11 +211,14 @@ export class CronManager {
     return { dismissed };
   }
 
-  private async recordReminder(reminder: CronReminder): Promise<void> {
+  private async recordReminder(runtime: CronRuntime, reminder: CronReminder): Promise<void> {
     if (this.emittedReminders.has(reminder.id)) return;
     const created = await this.reminders.put(reminder);
     this.emittedReminders.add(reminder.id);
-    if (created) this.options.onReminderChange?.({ id: reminder.id, reminder });
+    // A task can be deleted while its run is finishing or the reminder is being saved.
+    if (created && this.options.onReminderChange && await runtime.hasTask(reminder.taskId)) {
+      this.options.onReminderChange({ id: reminder.id, reminder });
+    }
   }
 
   async prepareConversation(input: { sessionKey: string; projectKey?: string }): Promise<{ task: CronTask; workspaceCwd: string }> {
@@ -243,22 +261,27 @@ export class CronManager {
     }
   }
 
-  private async ensureRuntime(projectKeyInput: string): Promise<CronRuntime> {
-    const projectKey = projectKeyInput === "general" ? this.pilotHome : resolve(projectKeyInput);
-    const identity = resolveProjectIdentityPath(projectKey);
+  private loadedRuntime(identity: string): CronRuntime | undefined {
     const atPath = this.runtimes.get(identity);
     const directory = atPath ? undefined : getProjectDirectoryIdentity(identity);
     const atDirectory = directory ? this.runtimesByDirectory.get(directory) : undefined;
     // Case-only renames can change the canonical pathname while the registered
     // project still points to the same directory. Keep its loaded store pinned.
-    const existing = atPath ?? (atDirectory && resolveProjectIdentityPath(atDirectory.projectKey) === identity
+    return atPath ?? (atDirectory && resolveProjectIdentityPath(atDirectory.projectKey) === identity
       ? atDirectory : undefined);
+  }
+
+  private async ensureRuntime(projectKeyInput: string): Promise<CronRuntime> {
+    const projectKey = projectKeyInput === "general" ? this.pilotHome : resolve(projectKeyInput);
+    const identity = resolveProjectIdentityPath(projectKey);
+    const existing = this.loadedRuntime(identity);
     if (existing) {
       await this.starting.get(existing);
       return existing;
     }
 
-    const runtime = new CronRuntime({
+    const directory = getProjectDirectoryIdentity(identity);
+    const runtime: CronRuntime = new CronRuntime({
       config: this.config,
       pilotHome: this.pilotHome,
       projectKey,
@@ -270,7 +293,7 @@ export class CronManager {
       onResultDelivery: this.options.onResultDelivery,
       onTurnEvent: this.options.onTurnEvent,
       onTaskChange: this.options.onTaskChange,
-      onReminder: reminder => this.recordReminder(reminder),
+      onReminder: reminder => this.recordReminder(runtime, reminder),
       generateTaskDetails: this.options.generateTaskDetails,
       activeRunCount: () => this.activeRunCount(),
       onRunFinished: () => { for (const loaded of this.runtimes.values()) loaded.poke(); },

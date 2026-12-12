@@ -237,16 +237,24 @@ already dismissed by the user. Failed or denied delivery stays retryable. Receip
 and pending-dismissal records are separate in the worker: closing the last page
 does not lose a later OS dismissal. Pages replay its account-scoped outbox after
 reconnect and remove entries only after the server confirms acknowledgement.
-Receipt recovery is quiet and never reruns the model. Electron stores delivery and explicit-dismissal identities
-and navigation metadata in its user-data directory. It reads macOS Notification
-Center history once before live notification delivery, rebinds retained records,
-and restores missing records only when the server still reports them pending.
+Receipt recovery is quiet and never reruns the model. Electron stores delivery
+and explicit-dismissal identities and navigation metadata in its user-data
+directory. On macOS, Notification Center history reconnects click and dismissal
+handlers to retained entries. Missing or unavailable history never invalidates
+a successful delivery receipt.
 The snapshot also closes system notifications already acknowledged elsewhere. Windows activation routes only recognized stored
 reminder IDs. Browser worker receipts are independent of ordinary chat unread
 state and survive worker replacement. Each occurrence has a stable unique ID;
 later occurrences cannot replace earlier notifications from that task. System
 retention and available close/activation callbacks determine platform limits.
 Local scheduling still requires the runtime and computer to remain running.
+
+Pending snapshots include only reminders whose project still owns the task.
+Completed and failed tasks remain eligible for their first notification.
+Deleting a task refreshes the snapshot so clients close its outstanding
+notifications. A run finishing after deletion cannot send a new alert.
+Older reminders for missing tasks stay out of recovery without rewriting
+run history or recording a user dismissal.
 
 ## Storage and interfaces
 

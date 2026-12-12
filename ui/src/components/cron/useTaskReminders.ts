@@ -20,6 +20,8 @@ export function useTaskReminders() {
     let delivered = new Set<string>(), dismissals = new Set<string>();
     const inFlight = new Map<string, Promise<void>>();
     const changes = new Map<string, ScheduledTaskReminder | null>();
+    const deletedTasks = new Set<string>();
+    const taskKey = (task: Pick<ScheduledTaskReminder, 'projectKey' | 'taskId'>) => JSON.stringify([task.projectKey, task.taskId]);
     const key = () => `pilotdeck-task-system-notifications-v1:${scope}`;
     const read = () => {
       delivered = new Set(); dismissals = new Set();
@@ -41,6 +43,7 @@ export function useTaskReminders() {
         scopeVersion++;
         inFlight.clear();
         changes.clear();
+        deletedTasks.clear();
         read();
       }
       return true;
@@ -64,14 +67,15 @@ export function useTaskReminders() {
       } catch (error) { console.warn('Scheduled reminder acknowledgement deferred:', error); }
     };
     const deliver = (reminder: ScheduledTaskReminder, recovery: boolean) => {
-      if (!active || !scope || !preferences.enabled || (!window.pilotdeckDesktop && delivered.has(reminder.id)) || changes.get(reminder.id) === null) return Promise.resolve();
+      const withdrawn = () => changes.get(reminder.id) === null || deletedTasks.has(taskKey(reminder));
+      if (!active || !scope || !preferences.enabled || delivered.has(reminder.id) || withdrawn()) return Promise.resolve();
       if (inFlight.has(reminder.id)) return inFlight.get(reminder.id)!;
       const expectedScope = scope;
       const version = scopeVersion;
       const work = (async () => {
         try {
           await window.pilotdeckDesktop?.setNotificationScope?.(expectedScope);
-          if (!active || version !== scopeVersion || changes.get(reminder.id) === null) return;
+          if (!active || version !== scopeVersion || withdrawn()) return;
           const payload = buildTaskReminderNotification(reminder, preferences, i18n.language, expectedScope);
           if (recovery) payload.silent = true;
           const shown = await showSystemNotification(payload);
@@ -79,7 +83,7 @@ export function useTaskReminders() {
           // Permission denial/failed delivery stays retryable. OS-accepted records
           // remain delivered even if the OS later times out or the user closes them.
           if (shown) { delivered.add(reminder.id); save(); }
-          if (changes.get(reminder.id) === null) closeSystem(reminder.id);
+          if (withdrawn()) closeSystem(reminder.id);
         } catch (error) { console.warn('Scheduled notification delivery failed:', error); }
       })().finally(() => { if (version === scopeVersion) inFlight.delete(reminder.id); });
       inFlight.set(reminder.id, work);
@@ -125,6 +129,12 @@ export function useTaskReminders() {
     };
     const receive = (message: any) => {
       if (!active) return;
+      // Invalidate any older snapshot and close this task's outstanding notifications.
+      if (message?.type === 'cron-task-changed' && message.job === null && typeof message.taskId === 'string') {
+        deletedTasks.add(taskKey(message));
+        void reload();
+        return;
+      }
       if (message?.type === 'session-activity-snapshot' && typeof message.scope === 'string') bind(message.scope);
       if (message?.type !== 'cron-reminder-changed' || message.scope !== scope || typeof message.id !== 'string') return;
       if (message.dismissedScope === scope) {
