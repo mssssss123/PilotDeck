@@ -33,7 +33,7 @@ import { migrateCronStores } from "../storage/CronStoreMigration.js";
 import { CronRuntime, type CronRuntimeLogger, type CreateCronRuntimeOptions } from "./CronRuntime.js";
 import type { CronTurnEventHandler } from "./CronFire.js";
 import { CronReminderStore } from "../storage/CronReminderStore.js";
-import type { CronReminder, CronReminderListInput, CronReminderDismissInput } from "../protocol/types.js";
+import type { CronReminder, CronReminderListInput, CronReminderListResult, CronReminderDismissInput } from "../protocol/types.js";
 import { createRegisteredWebProjectResolver } from "../../web/server/listProjects.js";
 
 export type CreateCronManagerOptions = {
@@ -184,23 +184,34 @@ export class CronManager {
     return runtime.updateTask(input);
   }
 
-  async listReminders(input: CronReminderListInput): Promise<{ reminders: CronReminder[] }> {
+  async listReminders(input: CronReminderListInput): Promise<CronReminderListResult> {
     validateReminderScope(input.scope);
     const pending = await this.reminders.list(input.scope);
     // Old stores can contain results for deleted tasks. Check ownership once per
     // project without starting runtimes, pruning history or filtering terminal tasks.
     const owners = new Map<string, Set<string>>();
     for (const projectKey of new Set(pending.map(item => item.projectKey))) {
-      const identity = resolveProjectIdentityPath(projectKey);
-      const runtime = this.loadedRuntime(identity);
-      const tasks = runtime
-        ? (await runtime.listTasks()).tasks
-        : await new CronTaskStore(resolveCronPaths({ pilotHome: this.pilotHome, projectKey })).listTasks();
-      owners.set(projectKey, new Set(tasks
-        .filter(task => !task.projectKey || task.projectKey === projectKey || resolveProjectIdentityPath(task.projectKey) === identity)
-        .map(task => task.taskId)));
+      try {
+        const identity = resolveProjectIdentityPath(projectKey);
+        const runtime = this.loadedRuntime(identity);
+        const tasks = runtime
+          ? (await runtime.listTasks()).tasks
+          : await new CronTaskStore(resolveCronPaths({ pilotHome: this.pilotHome, projectKey })).listTasks();
+        owners.set(projectKey, new Set(tasks
+          .filter(task => !task.projectKey || task.projectKey === projectKey || resolveProjectIdentityPath(task.projectKey) === identity)
+          .map(task => task.taskId)));
+      } catch (error) {
+        this.options.logger?.warn("cron reminder recovery deferred for unreadable project", { projectKey, error: String(error) });
+      }
     }
-    return { reminders: pending.filter(item => owners.get(item.projectKey)?.has(item.taskId)) };
+    // An unreadable store cannot confirm either delivery eligibility or deletion.
+    const result: CronReminderListResult = { reminders: [] };
+    for (const item of pending) {
+      const tasks = owners.get(item.projectKey);
+      if (!tasks) (result.deferredIds ??= []).push(item.id);
+      else if (tasks.has(item.taskId)) result.reminders.push(item);
+    }
+    return result;
   }
 
   async dismissReminder(input: CronReminderDismissInput): Promise<{ dismissed: boolean }> {

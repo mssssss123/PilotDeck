@@ -177,6 +177,35 @@ test('restart excludes legacy reminders without a matching project and task whil
   } finally { await manager.stop(); await rm(home, { recursive: true, force: true }); }
 });
 
+test('an unreadable project defers only its own reminders until the store is readable again', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'pilotdeck-reminder-recovery-'));
+  const now = () => new Date('2026-06-01T08:00:00Z');
+  const manager = createCronManager({ config: defaultCronConfig(), pilotHome: home, now });
+  manager.bindGateway({ closeSession: async () => {} } as unknown as Gateway);
+  try {
+    const store = new CronReminderStore(join(home, 'cron', 'reminders.json'));
+    const pending = [];
+    for (const name of ['a', 'b']) {
+      const projectKey = join(home, name);
+      await mkdir(projectKey);
+      await registerProject(home, projectKey);
+      const { task } = await manager.createTask({ name, message: name, projectKey,
+        schedule: { type: 'once', runAt: '2026-06-01T09:00:00Z' }, timezone: 'UTC' });
+      const item = { id: name.repeat(64), taskId: task.taskId, projectKey, sessionKey: task.sessionKey,
+        title: name, body: 'Ready', kind: 'completed' as const, createdAt: now().toISOString(), occurrenceAt: now().toISOString() };
+      await store.put(item);
+      pending.push(item);
+    }
+    await manager.stop();
+    const { tasksFile } = resolveCronPaths({ pilotHome: home, projectKey: pending[0].projectKey });
+    const original = await readFile(tasksFile);
+    await writeFile(tasksFile, '{"schemaVersion":2,"tasks":[]}');
+    assert.deepEqual(await manager.listReminders({ scope: '1' }), { reminders: [pending[1]], deferredIds: [pending[0].id] });
+    await writeFile(tasksFile, original);
+    assert.deepEqual(await manager.listReminders({ scope: '1' }), { reminders: pending });
+  } finally { await manager.stop(); await rm(home, { recursive: true, force: true }); }
+});
+
 test('deletion during execution suppresses the late live notification and keeps the run history', async () => {
   const home = await mkdtemp(join(tmpdir(), 'pilotdeck-reminder-late-'));
   const project = join(home, 'project');

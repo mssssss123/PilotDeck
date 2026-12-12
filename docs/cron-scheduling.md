@@ -250,9 +250,12 @@ retention and available close/activation callbacks determine platform limits.
 Local scheduling still requires the runtime and computer to remain running.
 
 Pending snapshots include only reminders whose project still owns the task.
+If a project store cannot be read, the snapshot returns its pending IDs in
+`deferredIds` so clients keep existing notifications and defer new delivery
+for that project until a later snapshot. Other projects recover normally.
 Completed and failed tasks remain eligible for their first notification.
-Deleting a task refreshes the snapshot so clients close its outstanding
-notifications. A run finishing after deletion cannot send a new alert.
+Deleting a task closes its outstanding notifications without retrying unrelated
+deliveries. A run finishing after deletion cannot send a new alert.
 Older reminders for missing tasks stay out of recovery without rewriting
 run history or recording a user dismissal.
 
